@@ -1,0 +1,129 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl==3.1.5
+      - run: python -m unittest discover -s tests -t . -v
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-build.txt
+      - name: Unit tests (Windows)
+        run: python -m unittest discover -s tests -t . -v
+      - name: PyInstaller
+        run: pyinstaller --onefile --console --name outlook-cimkinyero --hidden-import win32timezone outlook_cimkinyero.py
+      - name: Smoke test (frozen exe)
+        shell: pwsh
+        run: |
+          $exe = ".\dist\outlook-cimkinyero.exe"
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { throw "--help failed" }
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "--version failed" }
+          # importok (pywin32/COM) + .olm-feldolgozás + CSV/XLSX a befagyasztott exe-ben
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "--selftest failed" }
+          # nincs Outlook a runneren: barátságos hiba, 3-as kilépési kód kell (nem összeomlás)
+          & $exe --source outlook --list-accounts --no-pause
+          if ($LASTEXITCODE -ne 3) { throw "expected exit code 3 without Outlook, got $LASTEXITCODE" }
+          # diagnosztika Outlook nélkül: értelmes magyar hibaüzenet + txt, kilépési kód 0
+          $diag = Join-Path $env:RUNNER_TEMP "diag"
+          & $exe --diagnose --no-pause --no-open --output $diag
+          if ($LASTEXITCODE -ne 0) { throw "--diagnose failed: $LASTEXITCODE" }
+          $txt = Get-ChildItem $diag -Filter "diagnosztika_*.txt" | Select-Object -First 1
+          if (-not $txt) { throw "no diagnosztika txt" }
+          $content = Get-Content $txt.FullName -Raw -Encoding UTF8
+          Write-Output "----- diagnosztika txt -----"; Write-Output $content
+          if ($content -notmatch "Outlook COM el") { throw "COM line missing" }
+          # diagnosztika szintetikus .olm-en
+          python -c "from cimkinyero.selftest import build_synthetic_olm; build_synthetic_olm('synt.olm')"
+          & $exe --diagnose --olm synt.olm --no-pause --no-open --output $diag
+          if ($LASTEXITCODE -ne 0) { throw "--diagnose --olm failed" }
+          exit 0
+      - name: Rename
+        shell: pwsh
+        run: Move-Item dist\outlook-cimkinyero.exe dist\outlook-cimkinyero-windows.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/outlook-cimkinyero-windows.exe
+
+  macos:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-build.txt
+      - name: PyInstaller
+        run: pyinstaller --onefile --console --name outlook-cimkinyero outlook_cimkinyero.py
+      - name: Smoke test (frozen binary)
+        run: |
+          ./dist/outlook-cimkinyero --help
+          ./dist/outlook-cimkinyero --selftest
+          python -c "from cimkinyero.selftest import build_synthetic_olm; build_synthetic_olm('synt.olm')"
+          ./dist/outlook-cimkinyero --diagnose --olm synt.olm --no-pause --no-open --output "$RUNNER_TEMP/diag"
+          ./dist/outlook-cimkinyero --diagnose --no-pause --no-open --output "$RUNNER_TEMP/diag"
+          cat "$RUNNER_TEMP"/diag/diagnosztika_*.txt
+      - name: Zip (a futtatási jog megmarad)
+        run: |
+          cd dist
+          ditto -c -k --sequesterRsrc outlook-cimkinyero outlook-cimkinyero-mac-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: dist/outlook-cimkinyero-mac-${{ matrix.arch }}.zip
+
+  release:
+    # az Intel-Mac build kiesése ne akadályozza a kiadást
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.windows.result == 'success'
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la assets
+          gh release create "${GITHUB_REF_NAME}" assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Outlook-címkinyerő ${GITHUB_REF_NAME}" \
+            --notes "Letöltés és használat: lásd README.md. Windows: outlook-cimkinyero-windows.exe — Mac: outlook-cimkinyero-mac-arm64.zip (M1/M2/M3/M4) vagy outlook-cimkinyero-mac-intel.zip (Intel)."
