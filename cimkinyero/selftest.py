@@ -101,7 +101,7 @@ def build_synthetic_olm(path) -> Path:
 
 EXPECTED_ACCOUNT_A = {
     "kovacs.anna@example.com", "bela@example.org", "csaba@example.net",
-    "dora@example.com", "eszter@example.com",
+    "dora@example.com", "eszter@example.com", "torolt@example.com",
 }
 
 

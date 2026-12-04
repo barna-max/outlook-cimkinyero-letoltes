@@ -35,6 +35,7 @@ SLOW_HEADER_READ_SEC = 3.0      # ennél lassabb mintaolvasás -> valószínű b
 TIMEOUT_SUSPECT_SEC = 30.0
 MAX_FOLDER_COUNT = 5000
 SAMPLE_SCAN_LIMIT = 25
+QUICK_OLM_FILES_PER_ACCOUNT = 300   # gyors ellenőrzésnél fiókonként ennyi levél-fájl
 
 # Ismert COM HRESULT-ok (előjeles 32 bites egész).
 HRESULT_HINTS = {
@@ -56,6 +57,7 @@ class Report:
     """Sorok gyűjtése + élő kiírás, minden sor a scrub-szűrőn át."""
 
     def __init__(self, allowed_addresses: Iterable[str] = (), out: Optional[Callable[[str], None]] = print):
+        self.outlook_version: Optional[str] = None
         self.lines: list[str] = []
         self.allowed: set[str] = set()
         self.out = out
@@ -194,16 +196,19 @@ def _items_count(folder) -> tuple[Optional[int], Optional[int]]:
         return None, None
 
 
-def diagnose_com_account(rep: Report, ns, acc, index: int, account_type: str) -> None:
+def diagnose_com_account(rep: Report, ns, acc, index: int, account_type: str) -> bool:
+    """True, ha a fiók mappaszerkezete olvasható (kinyerésre alkalmas)."""
     from . import outlook_com as oc
     t0 = time.monotonic()
     ident = acc.smtp if normalize_address(acc.smtp) else f"#{index}"
     rep.add("")
     rep.add(f"--- Fiók {index}: {ident} — típus: {account_type}")
     store = acc.store
+    readable = False
     try:
         root = store.GetRootFolder()
         rep.add(f"  Mappák száma: {_count_folders(root)}")
+        readable = root is not None
     except Exception as exc:
         rep.problem(f"Mappák nem olvashatók: {error_class(exc)}")
 
@@ -217,6 +222,8 @@ def diagnose_com_account(rep: Report, ns, acc, index: int, account_type: str) ->
             f = None
             rep.problem(f"{label}: hiba ({error_class(exc)})")
         folders[label] = f
+        if f is not None and label != "Névjegyek":
+            readable = True
         if f is None:
             rep.add(f"  {label}: nem található")
             continue
@@ -261,12 +268,17 @@ def diagnose_com_account(rep: Report, ns, acc, index: int, account_type: str) ->
     else:
         rep.add("  Exchange-cím → SMTP feloldás: nem volt Exchange-belső cím a mintában")
     rep.add(f"  Futási idő: {time.monotonic() - t0:.1f} mp")
+    if not readable:
+        rep.problem(f"Fiók {index}: nem olvasható (nincs elérhető mappa).")
+    return readable
 
 
-def diagnose_com(rep: Report, app, ns) -> None:
+def diagnose_com(rep: Report, app, ns) -> list:
+    """Fiókonkénti eredmény: [{"account": ComAccount, "type": str, "readable": bool}, ...]"""
     from . import outlook_com as oc
     try:
-        rep.add(f"Outlook verzió: {oc._get(app, 'Version', '?')}")
+        rep.outlook_version = str(oc._get(app, 'Version', '?'))
+        rep.add(f"Outlook verzió: {rep.outlook_version}")
     except Exception:
         pass
     accounts_raw = list(oc._items(oc._get(ns, "Accounts")))
@@ -286,7 +298,9 @@ def diagnose_com(rep: Report, app, ns) -> None:
     except Exception as exc:
         rep.add(f"Saját Exchange-cím feloldása (CurrentUser): nem sikerült ({error_class(exc)})")
     rep.add(f"Fiókok / tárolók száma: {len(accs)}")
+    results = []
     for i, acc in enumerate(accs, 1):
+        original = acc
         sid = oc._get(acc.store, "StoreID") or id(acc.store)
         typ = type_by_store.get(sid)
         if typ is None:
@@ -297,12 +311,16 @@ def diagnose_com(rep: Report, app, ns) -> None:
             # nem saját fiók: név nélkül, csak sorszám
             acc = oc.ComAccount(display_name="", smtp="", store=acc.store)
         try:
-            diagnose_com_account(rep, ns, acc, i, typ)
+            ok = diagnose_com_account(rep, ns, acc, i, typ)
         except Exception as exc:
+            ok = False
             rep.problem(f"Fiók {i}: váratlan hiba ({error_class(exc)})")
+        results.append({"account": original, "type": typ, "readable": ok})
+    return results
 
 
-def _diagnose_windows(rep: Report) -> None:
+def _diagnose_windows(rep: Report):
+    """None, ha az Outlook COM nem érhető el; különben (app, ns, fiók-eredmények)."""
     from . import outlook_com as oc
     env = windows_outlook_environment()
     rep.add("")
@@ -331,34 +349,36 @@ def _diagnose_windows(rep: Report) -> None:
             for line in traceback.format_exception(type(cause), cause, cause.__traceback__):
                 for sub in line.rstrip().splitlines():
                     rep.add("  " + sub)
-        return
+        return None
     rep.add(f"  Outlook COM elérhető: igen ({time.monotonic() - t:.1f} mp)")
-    diagnose_com(rep, app, ns)
+    return app, ns, diagnose_com(rep, app, ns)
 
 
 # --- .olm ------------------------------------------------------------------
 
-def diagnose_olm(rep: Report, path: Path) -> None:
+def diagnose_olm(rep: Report, path: Path, quick: bool = False) -> bool:
+    """True, ha az export érvényes és van benne kinyerhető cím. quick: fiókonként mintavétel."""
     from . import olm
     rep.add("")
     rep.add("Outlook-exportfájl (.olm):")
     p = Path(path)
     if not p.is_file():
         rep.problem("A megadott fájl nem található.")
-        return
+        return False
     rep.add(f"  Méret: {p.stat().st_size / 1_048_576:.1f} MB")
     if not zipfile.is_zipfile(p):
         rep.problem("A fájl nem érvényes Outlook-export (nem ZIP-szerkezetű). Készítsd el újra az exportot.")
-        return
+        return False
     t0 = time.monotonic()
     try:
         accounts = olm.list_accounts(p)
     except Exception as exc:
         rep.problem(f"Az export nem olvasható: {error_class(exc)}")
-        return
+        return False
     rep.allow(a.smtp for a in accounts)
     rep.add(f"  Érvényes export: {'igen' if accounts else 'nem (nincs benne levél vagy névjegy)'}")
     rep.add(f"  Fiókok száma: {len(accounts)}")
+    usable = False
     with zipfile.ZipFile(p) as zf:
         for i, acc in enumerate(accounts, 1):
             ta = time.monotonic()
@@ -371,6 +391,7 @@ def diagnose_olm(rep: Report, path: Path) -> None:
             contacts = 0
             errors: Counter = Counter()
             files_msg = files_contact = 0
+            sampled = False
             for zi in zf.infolist():
                 if zi.is_dir():
                     continue
@@ -378,6 +399,9 @@ def diagnose_olm(rep: Report, path: Path) -> None:
                 if not sp or sp[0] != acc.key:
                     continue
                 kind = sp[1]
+                if quick and kind == "msg" and files_msg >= QUICK_OLM_FILES_PER_ACCOUNT:
+                    sampled = True
+                    continue
                 try:
                     with zf.open(zi) as fh:
                         if kind == "msg":
@@ -395,7 +419,9 @@ def diagnose_olm(rep: Report, path: Path) -> None:
                     errors["sérült archívum-elem (BadZipFile)"] += 1
                 except Exception as exc:
                     errors[type(exc).__name__] += 1
-            rep.add(f"  Levél-fájlok: {files_msg}, beolvasott levél: {msgs}, ebből címmel: {with_addr}")
+            rep.add(f"  Levél-fájlok{' (minta)' if sampled else ''}: {files_msg}, beolvasott levél: {msgs}, "
+                    f"ebből címmel: {with_addr}")
+            usable = usable or with_addr > 0 or contacts > 0
             rep.add(f"  Névjegy-fájlok: {files_contact}, névjegy-címek: {contacts}")
             if errors:
                 rep.problem("Parse-hibák: " + ", ".join(f"{k}: {v}" for k, v in errors.most_common()))
@@ -405,9 +431,42 @@ def diagnose_olm(rep: Report, path: Path) -> None:
                 rep.problem("A levelekben nem találtam fejléc-címet — lehet, hogy az export formátuma eltér a várttól.")
             rep.add(f"  Futási idő: {time.monotonic() - ta:.1f} mp")
     rep.add(f"  Összes futási idő: {time.monotonic() - t0:.1f} mp")
+    if accounts and not usable:
+        rep.problem("Az exportban nem találtam kinyerhető email-címet.")
+    return bool(accounts) and usable
 
 
 # --- belépési pont ---------------------------------------------------------
+
+def save_report(rep: Report, out_dir: Path, prefix: str = "diagnosztika") -> Optional[Path]:
+    try:
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"{prefix}_{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
+        path.write_text(rep.text(), encoding="utf-8-sig")
+        return path
+    except OSError:
+        return None
+
+
+def write_error_log(exc: BaseException, out_dir: Path, allowed: Iterable[str] = (),
+                    context: str = "") -> Optional[Path]:
+    """Hibanapló személyes adat nélkül: hibaosztály + kitakart stack trace."""
+    rep = Report(allowed_addresses=allowed, out=None)
+    _header(rep)
+    rep.add("")
+    if context:
+        rep.add(f"Művelet: {context}")
+    rep.problem(f"Hiba a kinyerés közben: {error_class(exc)}")
+    rep.add("Technikai részletek (személyes adat nélkül):")
+    for line in traceback.format_exception(type(exc), exc, exc.__traceback__):
+        for sub in line.rstrip().splitlines():
+            # a kivétel üzenete bármit tartalmazhat: csak az osztálya marad meg
+            rep.add("  " + sub)
+    # a kivétel-üzenet sorát (utolsó sor) cseréljük osztálynévre
+    if rep.lines and str(exc):
+        rep.lines = [ln.replace(rep.scrub(str(exc)), "<üzenet kitakarva>") for ln in rep.lines]
+    return save_report(rep, out_dir, prefix="hibanaplo")
 
 def run_diagnose(olm_path: Optional[Path], out_dir: Path, *, out=print,
                  olm_candidates: Optional[list] = None) -> tuple[Report, Optional[Path]]:

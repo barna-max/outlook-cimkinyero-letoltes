@@ -57,6 +57,13 @@ jobs:
           $content = Get-Content $txt.FullName -Raw -Encoding UTF8
           Write-Output "----- diagnosztika txt -----"; Write-Output $content
           if ($content -notmatch "Outlook COM el") { throw "COM line missing" }
+          # dupla kattintásos (vezetett) folyamat Outlook nélkül: hiba-ág, txt keletkezik, kilépési kód 3
+          $g = Join-Path $env:RUNNER_TEMP "guided"
+          & $exe --guided --no-pause --no-open --output $g
+          if ($LASTEXITCODE -ne 3) { throw "guided: expected exit 3 without Outlook, got $LASTEXITCODE" }
+          $gt = Get-ChildItem $g -Filter "diagnosztika_*.txt" | Select-Object -First 1
+          if (-not $gt) { throw "guided: no diagnosztika txt" }
+          Write-Output "----- guided diagnosztika txt -----"; Get-Content $gt.FullName -Encoding UTF8
           # diagnosztika szintetikus .olm-en
           python -c "from cimkinyero.selftest import build_synthetic_olm; build_synthetic_olm('synt.olm')"
           & $exe --diagnose --olm synt.olm --no-pause --no-open --output $diag

@@ -3,4 +3,4 @@
 A program semmit nem küld hálózatra; a kimenet a felhasználó gépén marad.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"

@@ -17,6 +17,9 @@ from .core import ROLE_BCC, ROLE_CC, ROLE_FROM, ROLE_TO, AddressBook, normalize_
 OL_FOLDER_SENT = 5
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CONTACTS = 10
+OL_FOLDER_SYNC_ISSUES = 20
+OL_FOLDER_JUNK = 23
+OL_MAIL_ITEM_TYPE = 0   # Folder.DefaultItemType levelezési mappánál
 
 OL_MAIL = 43
 OL_CONTACT = 40
@@ -33,6 +36,10 @@ RECIPIENT_ROLE = {1: ROLE_TO, 2: ROLE_CC, 3: ROLE_BCC}
 INBOX_FALLBACK_NAMES = {"inbox", "beérkezett üzenetek", "beérkezett"}
 SENT_FALLBACK_NAMES = {"sent items", "elküldött elemek", "elküldött üzenetek", "sent"}
 CONTACT_FALLBACK_NAMES = {"contacts", "névjegyek", "partnerek"}
+# Teljes kinyerésnél ezeket kihagyjuk: spam és rendszer-mappák.
+SKIP_FOLDER_NAMES = {"junk e-mail", "junk email", "junk", "levélszemét", "levélszemét e-mail", "spam",
+                     "sync issues", "szinkronizálási problémák", "conflicts", "ütközések",
+                     "local failures", "helyi hibák", "server failures", "kiszolgálóhibák"}
 
 
 class OutlookUnavailable(RuntimeError):
@@ -280,17 +287,56 @@ def _default_folder(store, fid, fallback_names):
     return None
 
 
-def extract(ns, account: ComAccount, book: AddressBook, *,
+def _default_folder_only(store, fid):
+    try:
+        return store.GetDefaultFolder(fid)
+    except Exception:
+        return None
+
+
+def _same_folder(a, b) -> bool:
+    if a is b:
+        return True
+    ea, eb = _get(a, "EntryID"), _get(b, "EntryID")
+    return bool(ea) and ea == eb
+
+
+def _walk_mail(folder, skip):
+    """Levelezési mappák rekurzívan; a Névjegyek, Levélszemét, szinkron-hiba mappák és a
+    nem levelezési (naptár, feladat, jegyzet) mappák kimaradnak."""
+    if any(_same_folder(folder, s) for s in skip):
+        return
+    if str(_get(folder, "Name", "") or "").strip().lower() in SKIP_FOLDER_NAMES:
+        return
+    if _get(folder, "DefaultItemType") in (None, OL_MAIL_ITEM_TYPE):
+        yield folder
+    for sub in _items(_get(folder, "Folders")):
+        yield from _walk_mail(sub, skip)
+
+
+def extract(ns, account: ComAccount, book: AddressBook, *, all_folders: bool = True,
             progress: Optional[Callable[[str, int, int], None]] = None) -> dict:
+    """all_folders=True: a fiók minden levelezési mappája rekurzívan (Levélszemét nélkül);
+    False: csak Beérkezett + Elküldött almappákkal. A Névjegyek mappa mindig."""
     resolver = ExchangeResolver(ns)
     store = account.store
     info = {"folders": [], "errors": 0}
 
-    for fid, names in ((OL_FOLDER_INBOX, INBOX_FALLBACK_NAMES), (OL_FOLDER_SENT, SENT_FALLBACK_NAMES)):
-        top = _default_folder(store, fid, names)
-        if top is None:
-            continue
-        for folder in _walk(top):
+    contacts_top = _default_folder(store, OL_FOLDER_CONTACTS, CONTACT_FALLBACK_NAMES)
+    skip = [f for f in (contacts_top, _default_folder_only(store, OL_FOLDER_JUNK),
+                        _default_folder_only(store, OL_FOLDER_SYNC_ISSUES)) if f is not None]
+    if all_folders:
+        roots = []
+        try:
+            roots = [store.GetRootFolder()]
+        except Exception:
+            roots = []
+    else:
+        roots = [f for f in (_default_folder(store, OL_FOLDER_INBOX, INBOX_FALLBACK_NAMES),
+                             _default_folder(store, OL_FOLDER_SENT, SENT_FALLBACK_NAMES)) if f is not None]
+
+    for top in roots:
+        for folder in _walk_mail(top, skip):
             label = _folder_label(folder)
             items = _get(folder, "Items")
             if items is None:
@@ -311,7 +357,7 @@ def extract(ns, account: ComAccount, book: AddressBook, *,
             if progress and total == 0:
                 progress(label, 0, 0)
 
-    top = _default_folder(store, OL_FOLDER_CONTACTS, CONTACT_FALLBACK_NAMES)
+    top = contacts_top
     if top is not None:
         for folder in _walk(top):
             label = _folder_label(folder) or "Névjegyek"

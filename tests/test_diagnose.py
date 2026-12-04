@@ -134,24 +134,6 @@ class DiagnoseCliTests(unittest.TestCase):
             self.assertEqual(code, 0, text)
             self.assertIn("ÖSSZEGZÉS", text)
 
-    def test_cli_trial(self):
-        with tempfile.TemporaryDirectory() as td:
-            olm_path = build_synthetic_olm(Path(td) / "t.olm")
-            code, text = self.run_cli(["--olm", str(olm_path), "--account", ACCOUNT_A, "--trial",
-                                       "--output", td, "--no-xlsx"])
-            self.assertEqual(code, 0, text)
-            files = list(Path(td).glob("*_proba.csv"))
-            self.assertEqual(len(files), 1)
-            # a fixture levelei régiek (2022-2024): az utolsó 7 napból nincs levél-találat;
-            # a névjegyeknek nincs dátuma, azok a dátum-szűrőtől függetlenül bekerülnek
-            body = files[0].read_text(encoding="utf-8-sig")
-            for a in ("bela@example.org", "csaba@example.net", "dora@example.com"):
-                self.assertNotIn(a, body)
-            self.assertIn("eszter@example.com", body)
-            code, _ = self.run_cli(["--olm", str(olm_path), "--account", ACCOUNT_A, "--account", ACCOUNT_B,
-                                    "--trial", "--output", td])
-            self.assertEqual(code, cli.EXIT_USAGE)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -117,7 +117,14 @@ def build_fake_ns(with_shared_store=False):
         Forbidden(Class=69),  # terjesztési lista: kihagyandó
     ])
     defaults = {oc.OL_FOLDER_INBOX: inbox, oc.OL_FOLDER_SENT: sent, oc.OL_FOLDER_CONTACTS: contacts}
-    root = folder("\\\\iroda@example.com", [], subs=[inbox, sent, contacts])
+    junk = folder("\\\\iroda@example.com\\Levélszemét", [
+        mail(datetime(2024, 5, 5), "spam@example.com", "SMTP", "Spam", [])])
+    calendar = folder("\\\\iroda@example.com\\Naptár", [
+        mail(datetime(2024, 5, 6), "naptar@example.com", "SMTP", "Naptár", [])])
+    calendar.DefaultItemType = 1
+    archive = folder("\\\\iroda@example.com\\Archívum", [
+        mail(datetime(2021, 1, 1), "archiv@example.com", "SMTP", "Archív Partner", [])])
+    root = folder("\\\\iroda@example.com", [], subs=[inbox, sent, contacts, junk, calendar, archive])
     store = Obj(StoreID="S1", DisplayName="iroda@example.com", GetDefaultFolder=lambda i: defaults[i],
                 GetRootFolder=lambda: root)
     other_store = Obj(StoreID="S2", DisplayName="masik", GetDefaultFolder=lambda i: (_ for _ in ()).throw(
@@ -152,6 +159,7 @@ class ComFakeTests(unittest.TestCase):
         self.assertEqual(set(book.entries), {
             "anna@example.com", "bela@example.org", "kollega@example.com", "dora@example.com",
             "titkos@example.com", "eszter@example.com", "feloldott.nevjegy@example.com",
+            "archiv@example.com",  # teljes kinyerés: a Beérkezett/Elküldött-en kívüli mappa is
         })
         self.assertEqual(book.entries["bela@example.org"].roles["cc"], 1)
         self.assertEqual(book.entries["titkos@example.com"].roles["bcc"], 1)
@@ -161,7 +169,11 @@ class ComFakeTests(unittest.TestCase):
         self.assertEqual(book.entries["eszter@example.com"].best_name(), "Varga Eszter")
         self.assertEqual(book.stats["kihagyva_automatikus"], 1)
         self.assertEqual(info["errors"], 0)
-        self.assertEqual(len(info["folders"]), 4)
+        # gyökér + Beérkezett + almappa + Elküldött + Archívum + Névjegyek; Levélszemét és Naptár kimarad
+        self.assertEqual(len(info["folders"]), 6)
+        book2 = AddressBook(own_addresses=[a.smtp for a in accs])
+        oc.extract(ns, accs[0], book2, all_folders=False)
+        self.assertNotIn("archiv@example.com", book2.entries)
         self.assertEqual(FORBIDDEN_ACCESSES, [])
 
 

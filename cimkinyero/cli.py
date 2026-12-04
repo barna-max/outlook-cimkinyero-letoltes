@@ -11,7 +11,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -47,8 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list-accounts", action="store_true", help="csak a fiókok listázása, majd kilépés")
     p.add_argument("--since", metavar="ÉÉÉÉ-HH-NN", help="csak az ennél nem régebbi levelek")
     p.add_argument("--output", metavar="MAPPA", help="kimeneti mappa (alapért.: Asztal)")
-    p.add_argument("--all-folders", action="store_true",
-                   help=".olm esetén minden mappa (nem csak Beérkezett + Elküldött)")
+    p.add_argument("--inbox-sent", action="store_true",
+                   help="csak a Beérkezett + Elküldött mappa (almappákkal); alapból minden mappa")
     p.add_argument("--exclude", metavar="CÍM", action="append", default=[],
                    help="további saját cím, ami ne kerüljön a listára (többször is megadható)")
     p.add_argument("--delimiter", default=";", help="CSV elválasztó (alapért.: ; — magyar Excelhez)")
@@ -57,8 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-pause", action="store_true", help="ne várjon Enterre a végén")
     p.add_argument("--diagnose", action="store_true",
                    help="adatmentes diagnosztika (nem ír ki idegen címet, nevet, tárgyat); txt-fájlt is ment")
-    p.add_argument("--trial", action="store_true",
-                   help="próbakinyerés: egyetlen fiók, csak az utolsó 7 nap levelei")
+    p.add_argument("--guided", action="store_true",
+                   help="vezetett folyamat (ez fut dupla kattintásra is): ellenőrzés, fiókválasztás, kinyerés")
     p.add_argument("--selftest", action="store_true", help="beépített önteszt szintetikus adaton")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
@@ -132,8 +132,6 @@ def _choose(items, label_fn, interactive: bool, wanted: Optional[list], match_fn
             if len(hits) > 1:
                 raise LookupError(f"Több fiók is illeszkedik erre: {w!r} — pontosíts.")
             chosen.append(hits[0])
-        if single and len(chosen) > 1:
-            raise LookupError("Próbakinyerésnél csak egy fiókot adj meg.")
         return chosen
     if len(items) == 1 and not interactive:
         return items
@@ -203,9 +201,9 @@ def _process(source, handle, accounts, chosen, args, since, out_dir: Path) -> li
         book = AddressBook(own_addresses=own, since=since)
         prog = _Progress()
         if source == "outlook":
-            info = outlook_com.extract(handle, acc, book, progress=prog)
+            info = outlook_com.extract(handle, acc, book, all_folders=not args.inbox_sent, progress=prog)
         else:
-            info = olm.extract(handle, acc, book, all_folders=args.all_folders, progress=prog)
+            info = olm.extract(handle, acc, book, all_folders=not args.inbox_sent, progress=prog)
             if info.get("mode") == "all-but-excluded":
                 prog.finish()
                 print("  Megjegyzés: a Beérkezett/Elküldött mappát nem ismertem fel név alapján, ezért "
@@ -214,7 +212,7 @@ def _process(source, handle, accounts, chosen, args, since, out_dir: Path) -> li
         rows = book.rows()
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         name = _slug(getattr(acc, "smtp", "") or getattr(acc, "name", "") or getattr(acc, "display_name", ""))
-        base = f"email-cimek_{name}_{stamp}" + ("_proba" if args.trial else "")
+        base = f"email-cimek_{name}_{stamp}"
         csv_path = write_csv(out_dir / (base + ".csv"), rows, delimiter=args.delimiter)
         written.append(csv_path)
         xlsx_path = None if args.no_xlsx else write_xlsx(out_dir / (base + ".xlsx"), rows)
@@ -234,26 +232,7 @@ def _process(source, handle, accounts, chosen, args, since, out_dir: Path) -> li
     return written
 
 
-MENU_IGNORED_ARGS = {"--no-pause", "--no-open"}
-
-
-def _menu() -> Optional[str]:
-    print("Mit szeretnél?")
-    print("  1) Diagnosztika (adatok nélkül)")
-    print("  2) Próbakinyerés — egy fiók, utolsó 7 nap")
-    print("  3) Teljes kinyerés")
-    print("  0) Kilépés")
-    while True:
-        try:
-            ans = input("\nÍrd be a számot (1, 2 vagy 3), majd Enter: ").strip()
-        except EOFError:
-            return None
-        if ans in ("1", "2", "3"):
-            return {"1": "diagnose", "2": "trial", "3": "full"}[ans]
-        if ans in ("0", "q"):
-            return None
-        if ans:
-            print("  Kérlek 1, 2 vagy 3 számot írj (0 = kilépés).")
+GUIDED_IGNORED_ARGS = {"--no-pause", "--no-open"}
 
 
 def _run_diagnose(args, tty: bool) -> int:
@@ -296,14 +275,11 @@ def run(argv=None) -> int:
         return run_selftest()
 
     tty = sys.stdin is not None and sys.stdin.isatty()
-    if tty and all(a in MENU_IGNORED_ARGS for a in raw):
-        print(f"Outlook-címkinyerő {__version__}\n")
-        choice = _menu()
-        if choice is None:
-            return EXIT_OK
-        args.diagnose = choice == "diagnose"
-        args.trial = choice == "trial"
-        print()
+    if args.guided or (tty and all(a in GUIDED_IGNORED_ARGS for a in raw)):
+        from .guided import Guided
+        out_dir = Path(args.output).expanduser() if args.output else _desktop()
+        reveal = _reveal if (tty and not args.no_open) else None
+        return Guided(out_dir, reveal=reveal, delimiter=args.delimiter, xlsx=not args.no_xlsx).run()
 
     if args.diagnose:
         return _run_diagnose(args, tty)
@@ -314,8 +290,6 @@ def run(argv=None) -> int:
     except ValueError:
         print("Hibás dátum a --since paraméterben; formátum: ÉÉÉÉ-HH-NN (pl. 2023-01-01).")
         return EXIT_USAGE
-    if args.trial:
-        since = date.today() - timedelta(days=7)
 
     print(f"Outlook-címkinyerő {__version__}")
     print("Csak a levelek fejlécéből dolgozik (cím, név, dátum); a levelek szövegét, tárgyát, "
@@ -379,8 +353,7 @@ def run(argv=None) -> int:
         return EXIT_OK
 
     try:
-        chosen = _choose(accounts, lambda a: a.label(), interactive, args.account, _account_match,
-                         single=args.trial)
+        chosen = _choose(accounts, lambda a: a.label(), interactive, args.account, _account_match)
     except LookupError as exc:
         print(str(exc))
         return EXIT_USAGE
@@ -401,8 +374,6 @@ def run(argv=None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = _process(source, handle, accounts, chosen, args, since, out_dir)
 
-    if args.trial:
-        print("\nPróbakinyerés kész (csak az utolsó 7 nap). Ha az eredmény rendben van, jöhet a teljes kinyerés (3-as).")
     print("\nKész. " + LEGAL_NOTE)
     if written and interactive and not args.no_open:
         _reveal(written[-1])

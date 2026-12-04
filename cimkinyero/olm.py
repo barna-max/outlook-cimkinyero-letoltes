@@ -114,10 +114,16 @@ def list_accounts(olm_path) -> list[OlmAccount]:
     return sorted(accounts.values(), key=lambda a: a.name.lower())
 
 
+JUNK_NAMES = {"junk", "junk email", "junk e-mail", "spam", "levélszemét", "levélszemét e-mail",
+              "sync issues", "szinkronizálási problémák", "conflicts", "ütközések"}
+
+
 def _folder_selected(top: str, mode: str) -> bool:
     t = top.strip().lower()
     if mode == "all":
         return True
+    if mode == "all-but-junk":
+        return t not in JUNK_NAMES
     if mode == "all-but-excluded":
         return t not in EXCLUDE_NAMES
     return t in INBOX_NAMES or t in SENT_NAMES
@@ -199,10 +205,10 @@ def iter_contact_addresses(fileobj):
         elem.clear()
 
 
-def extract(olm_path, account: OlmAccount, book: AddressBook, *, all_folders: bool = False,
+def extract(olm_path, account: OlmAccount, book: AddressBook, *, all_folders: bool = True,
             progress: Optional[Callable[[str, int, int], None]] = None) -> dict:
-    """A kiválasztott fiók Beérkezett + Elküldött (+ almappák) + Névjegyek feldolgozása."""
-    info = {"mode": "all" if all_folders else "inbox+sent", "folders": set(), "errors": 0}
+    """A kiválasztott fiók levelezési mappái (alapból mind, Levélszemét nélkül) + Névjegyek."""
+    info = {"mode": "all-but-junk" if all_folders else "inbox+sent", "folders": set(), "errors": 0}
     with zipfile.ZipFile(olm_path) as zf:
         msg_files, contact_files = [], []
         for zi in zf.infolist():
@@ -214,8 +220,9 @@ def extract(olm_path, account: OlmAccount, book: AddressBook, *, all_folders: bo
             _, kind, folder = sp
             (msg_files if kind == "msg" else contact_files).append((zi, folder))
 
-        mode = "all" if all_folders else "inbox+sent"
-        selected = [(zi, f) for zi, f in msg_files if f and _folder_selected(f[0], mode)]
+        mode = "all-but-junk" if all_folders else "inbox+sent"
+        selected = [(zi, f) for zi, f in msg_files
+                    if (not f and all_folders) or (f and _folder_selected(f[0], mode))]
         if not selected and msg_files and not all_folders:
             # Ismeretlen (pl. más nyelvű) mappanevek: mindent, kivéve a kukát/spamet/piszkozatot.
             mode = "all-but-excluded"

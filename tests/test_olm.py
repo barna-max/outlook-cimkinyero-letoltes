@@ -32,10 +32,14 @@ class OlmTests(unittest.TestCase):
         book = AddressBook(own_addresses=[x.name for x in accs])
         info = olm.extract(self.path, accs[0], book)
         self.assertEqual(set(book.entries), EXPECTED_ACCOUNT_A)
-        self.assertEqual(info["mode"], "inbox+sent")
+        self.assertEqual(info["mode"], "all-but-junk")
         # NFD -> NFC normalizált almappa-név
         self.assertIn("Inbox/Ügyfelek", info["folders"])
-        self.assertNotIn("Deleted Items", info["folders"])
+        self.assertIn("Deleted Items", info["folders"])  # teljes kinyerés: minden mappa
+        book2 = AddressBook(own_addresses=[x.name for x in accs])
+        info2 = olm.extract(self.path, accs[0], book2, all_folders=False)
+        self.assertEqual(info2["mode"], "inbox+sent")
+        self.assertNotIn("torolt@example.com", book2.entries)
         anna = book.entries["kovacs.anna@example.com"]
         self.assertEqual(anna.count, 2)
         self.assertTrue(anna.in_contacts)
@@ -73,7 +77,7 @@ class OlmTests(unittest.TestCase):
                         msg.replace("p@example", "trash@example"))
         acc = olm.list_accounts(p)[0]
         book = AddressBook()
-        info = olm.extract(p, acc, book)
+        info = olm.extract(p, acc, book, all_folders=False)
         self.assertEqual(info["mode"], "all-but-excluded")
         self.assertIn("p@example.com", book.entries)
         self.assertNotIn("trash@example.com", book.entries)
