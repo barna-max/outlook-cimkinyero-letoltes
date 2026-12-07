@@ -59,7 +59,7 @@ jobs:
           if ($content -notmatch "Outlook COM el") { throw "COM line missing" }
           # dupla kattintásos (vezetett) folyamat Outlook nélkül: hiba-ág, txt keletkezik, kilépési kód 3
           $g = Join-Path $env:RUNNER_TEMP "guided"
-          & $exe --guided --no-pause --no-open --output $g
+          "2`n" | & $exe --guided --no-pause --no-open --output $g   # menü: 2 = klasszikus Outlook
           if ($LASTEXITCODE -ne 3) { throw "guided: expected exit 3 without Outlook, got $LASTEXITCODE" }
           $gt = Get-ChildItem $g -Filter "diagnosztika_*.txt" | Select-Object -First 1
           if (-not $gt) { throw "guided: no diagnosztika txt" }
