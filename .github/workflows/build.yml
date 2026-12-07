@@ -68,6 +68,19 @@ jobs:
           python -c "from cimkinyero.selftest import build_synthetic_olm; build_synthetic_olm('synt.olm')"
           & $exe --diagnose --olm synt.olm --no-pause --no-open --output $diag
           if ($LASTEXITCODE -ne 0) { throw "--diagnose --olm failed" }
+          # IMAP-út: nem létező domain -> magyar hibaüzenet + diagnosztika, kilépési kód 3 (menü: 1 = IMAP)
+          $ig = Join-Path $env:RUNNER_TEMP "imapguided"
+          "1`nvalaki@example.invalid`n`n" | & $exe --guided --no-pause --no-open --output $ig
+          if ($LASTEXITCODE -ne 3) { throw "imap guided: expected exit 3, got $LASTEXITCODE" }
+          $it = Get-ChildItem $ig -Filter "diagnosztika_*.txt" | Select-Object -First 1
+          if (-not $it) { throw "imap guided: no diagnosztika txt" }
+          Get-Content $it.FullName -Encoding UTF8
+          # IMAP TLS-ellenőrzés a befagyasztott exe-ben (bejelentkezés nélkül, csak kézfogás + üdvözlés)
+          $tl = Join-Path $env:RUNNER_TEMP "tls"
+          & $exe --diagnose --email ci@example.com --server imap.gmail.com --no-pause --no-open --output $tl
+          $tt = Get-Content (Get-ChildItem $tl -Filter "diagnosztika_*.txt" | Select-Object -First 1).FullName -Raw -Encoding UTF8
+          Write-Output $tt
+          if ($tt -notmatch "elérhető IMAP-szerver") { throw "TLS verification failed in frozen exe" }
           exit 0
       - name: Rename
         shell: pwsh
@@ -104,10 +117,24 @@ jobs:
           ./dist/outlook-cimkinyero --diagnose --olm synt.olm --no-pause --no-open --output "$RUNNER_TEMP/diag"
           ./dist/outlook-cimkinyero --diagnose --no-pause --no-open --output "$RUNNER_TEMP/diag"
           cat "$RUNNER_TEMP"/diag/diagnosztika_*.txt
-      - name: Zip (a futtatási jog megmarad)
+          # IMAP-út: nem létező domain -> diagnosztika + kilépési kód 3
+          set +e
+          printf 'valaki@example.invalid\n\n' | ./dist/outlook-cimkinyero --guided --no-pause --no-open --output "$RUNNER_TEMP/ig"
+          code=$?
+          set -e
+          test "$code" -eq 3 || { echo "imap guided: expected 3, got $code"; exit 1; }
+          cat "$RUNNER_TEMP"/ig/diagnosztika_*.txt
+          # IMAP TLS-ellenőrzés a befagyasztott binárisban (rendszer-gyökértanúsítványok, belépés nélkül)
+          ./dist/outlook-cimkinyero --diagnose --email ci@example.com --server imap.gmail.com --no-pause --no-open --output "$RUNNER_TEMP/tls"
+          cat "$RUNNER_TEMP"/tls/diagnosztika_*.txt
+          grep -q "elérhető IMAP-szerver" "$RUNNER_TEMP"/tls/diagnosztika_*.txt
+      - name: Zip (a futtatási jog megmarad; mellette OLVASS_EL.txt)
         run: |
-          cd dist
-          ditto -c -k --sequesterRsrc outlook-cimkinyero outlook-cimkinyero-mac-${{ matrix.arch }}.zip
+          mkdir -p dist/pkg/outlook-cimkinyero
+          cp dist/outlook-cimkinyero OLVASS_EL.txt dist/pkg/outlook-cimkinyero/
+          cd dist/pkg
+          ditto -c -k --sequesterRsrc --keepParent outlook-cimkinyero ../outlook-cimkinyero-mac-${{ matrix.arch }}.zip
+          unzip -l ../outlook-cimkinyero-mac-${{ matrix.arch }}.zip
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.arch }}
@@ -133,4 +160,5 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" assets/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Outlook-címkinyerő ${GITHUB_REF_NAME}" \
-            --notes "Letöltés és használat: lásd README.md. Windows: outlook-cimkinyero-windows.exe — Mac: outlook-cimkinyero-mac-arm64.zip (M1/M2/M3/M4) vagy outlook-cimkinyero-mac-intel.zip (Intel)."
+            --latest \
+            --notes "Új: email-cím + jelszó alapú kinyerés közvetlenül a levelezőszerverről (IMAP, csak fejléc, csak olvasás), Macen és Windowson. Letöltés és használat: lásd README.md. Mac: outlook-cimkinyero-mac-arm64.zip (M1/M2/M3/M4) vagy outlook-cimkinyero-mac-intel.zip (Intel) — Windows: outlook-cimkinyero-windows.exe."

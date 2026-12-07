@@ -23,10 +23,10 @@ class NormalizeTests(unittest.TestCase):
         self.assertIsNone(normalize_address("a b@example.com"))
 
     def test_automated(self):
-        for a in ["noreply@x.hu", "no-reply@x.hu", "do_not_reply@x.hu", "mailer-daemon@x.hu",
-                  "postmaster@x.hu", "bounce@x.hu", "bounces+123@x.hu", "info-noreply@x.hu"]:
+        for a in ["noreply@example.hu", "no-reply@example.hu", "do_not_reply@example.hu", "mailer-daemon@example.hu",
+                  "postmaster@example.hu", "bounce@example.hu", "bounces+123@example.hu", "info-noreply@example.hu"]:
             self.assertTrue(is_automated(a), a)
-        for a in ["anna@x.hu", "replyto@x.hu", "bouncer.bela@x.hu"]:
+        for a in ["anna@example.hu", "replyto@example.hu", "bouncer.bela@example.hu"]:
             self.assertFalse(is_automated(a), a)
 
 
@@ -75,9 +75,9 @@ class AddressBookTests(unittest.TestCase):
 
     def test_since_filter(self):
         b = AddressBook(since=date(2024, 1, 1))
-        self.assertFalse(b.add_message(datetime(2023, 12, 31, 23, 59), "Inbox", [(ROLE_FROM, "a@x.hu", "")]))
-        self.assertTrue(b.add_message(datetime(2024, 1, 1), "Inbox", [(ROLE_FROM, "b@x.hu", "")]))
-        self.assertEqual(set(b.entries), {"b@x.hu"})
+        self.assertFalse(b.add_message(datetime(2023, 12, 31, 23, 59), "Inbox", [(ROLE_FROM, "a@example.hu", "")]))
+        self.assertTrue(b.add_message(datetime(2024, 1, 1), "Inbox", [(ROLE_FROM, "b@example.hu", "")]))
+        self.assertEqual(set(b.entries), {"b@example.hu"})
         self.assertEqual(b.stats["kihagyva_datum_miatt"], 1)
 
 

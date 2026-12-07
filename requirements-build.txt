@@ -1,4 +1,4 @@
-# Csak a build-hez (PyInstaller). A futtatáshoz az .olm-út csak a Python standard könyvtárát használja.
+# Csak a build-hez (PyInstaller). Az IMAP-út és az .olm-út futtatáshoz csak a Python standard könyvtárát használja.
 pyinstaller==6.22.3
 openpyxl==3.1.5
 pywin32==311; sys_platform == "win32"

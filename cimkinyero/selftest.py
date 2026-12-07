@@ -147,5 +147,23 @@ def run_selftest(out=print) -> int:
             ok = False
         x = write_xlsx(Path(td) / "ki.xlsx", book.rows())
         out("  [OK] XLSX írás" if x else "  [--] XLSX kihagyva (openpyxl nincs telepítve)")
+    try:
+        import ssl
+        from . import imap
+        when, addrs = imap.parse_header_block(
+            b"From: =?UTF-8?B?S292w6FjcyBBbm5h?= <anna@example.com>\r\n"
+            b"Cc: =?iso-8859-2?Q?T=F3th_D=F3ra?= <dora@example.com>\r\n"
+            b"Date: Fri, 01 Mar 2024 09:00:00 +0100\r\n\r\n")
+        ctx = ssl.create_default_context()
+        if when and ("from", "anna@example.com", "Kovács Anna") in addrs \
+                and ("cc", "dora@example.com", "Tóth Dóra") in addrs and ctx.verify_mode == ssl.CERT_REQUIRED \
+                and "PEEK" in imap.FETCH_ITEMS:
+            out("  [OK] IMAP: fejléc-feldolgozás (RFC 2047), TLS-ellenőrzés bekapcsolva")
+        else:
+            out("  [HIBA] IMAP fejléc-feldolgozás")
+            ok = False
+    except Exception as exc:
+        out(f"  [HIBA] IMAP-modul: {type(exc).__name__}")
+        ok = False
     out("ÖNTESZT: SIKERES" if ok else "ÖNTESZT: HIBA")
     return 0 if ok else 1

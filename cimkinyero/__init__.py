@@ -1,6 +1,7 @@
-"""Outlook-címkinyerő: email-címek kinyerése Outlook-fiókból, csak fejléc-metaadatból.
+"""Outlook-címkinyerő: email-címek kinyerése egy email-fiókból, csak fejléc-metaadatból.
 
-A program semmit nem küld hálózatra; a kimenet a felhasználó gépén marad.
+A program csak a felhasználó saját levelezőszerveréhez kapcsolódik (IMAP, TLS);
+semmit nem küld máshova, a kimenet a felhasználó gépén marad.
 """
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"

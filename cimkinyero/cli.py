@@ -1,7 +1,8 @@
 """Parancssori / interaktív felület.
 
-Dupla kattintásra interaktívan kérdez (fiók-választás, opcionális dátum-szűrő),
-paraméterekkel szkriptből is futtatható. Hálózati kapcsolatot nem nyit.
+Dupla kattintásra a vezetett IMAP-folyamat indul (email-cím, ellenőrzés, jelszó, kinyerés).
+Paraméterekkel a régi COM/.olm utak szkriptből is futtathatók (ezek nem nyitnak hálózati
+kapcsolatot). Az IMAP-út kizárólag a felhasználó levelezőszerveréhez kapcsolódik.
 """
 
 from __future__ import annotations
@@ -36,8 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="outlook-cimkinyero",
         description=("Email-címek kinyerése egy Outlook-fiók levelezéséből (csak fejléc: cím, név, "
-                     "dátum, szerep, mappa) Excelben megnyitható CSV/XLSX fájlba. "
-                     "A program semmit nem küld az internetre."),
+                     "dátum, szerep, mappa) Excelben megnyitható CSV/XLSX fájlba. Paraméter nélkül "
+                     "a vezetett IMAP-folyamat indul. A program csak a saját levelezőszerveredhez kapcsolódik."),
     )
     p.add_argument("--source", choices=["auto", "outlook", "olm"], default="auto",
                    help="adatforrás: klasszikus Outlook (Windows, COM) vagy .olm exportfájl (alapért.: auto)")
@@ -57,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-pause", action="store_true", help="ne várjon Enterre a végén")
     p.add_argument("--diagnose", action="store_true",
                    help="adatmentes diagnosztika (nem ír ki idegen címet, nevet, tárgyat); txt-fájlt is ment")
+    p.add_argument("--email", metavar="CÍM",
+                   help="--diagnose mellett: az IMAP-szerver keresése és TLS-ellenőrzése ehhez a címhez "
+                        "(bejelentkezés és jelszó nélkül)")
+    p.add_argument("--server", metavar="SZERVER",
+                   help="--diagnose --email mellett: kézzel megadott IMAP-szerver (pl. mail.example.hu)")
     p.add_argument("--guided", action="store_true",
                    help="vezetett folyamat (ez fut dupla kattintásra is): ellenőrzés, fiókválasztás, kinyerés")
     p.add_argument("--selftest", action="store_true", help="beépített önteszt szintetikus adaton")
@@ -235,7 +241,44 @@ def _process(source, handle, accounts, chosen, args, since, out_dir: Path) -> li
 GUIDED_IGNORED_ARGS = {"--no-pause", "--no-open"}
 
 
+def _run_imap_diagnose(args) -> int:
+    from . import imap
+    from .diagnose import Report, _header, save_report
+    domain = imap.domain_of(args.email)
+    if not domain:
+        print("Hibás email-cím a --email paraméterben (pl. valaki@example.hu).")
+        return EXIT_USAGE
+    rep = Report(out=print)
+    _header(rep)
+    rep.add("")
+    rep.add("Út: IMAP — ellenőrzés bejelentkezés és jelszó nélkül.")
+    rep.add(f"Domain: {domain}")
+    if args.server:
+        host, _, port = args.server.strip().partition(":")
+        results = [imap.probe_host(host, int(port) if port.isdigit() else imap.IMAPS_PORT)]
+        found = results[0] if results[0].ok else None
+    else:
+        found, results = imap.discover(domain)
+    for res in results:
+        for line in imap.describe_probe(res):
+            rep.add(line)
+    rep.add("")
+    if found:
+        rep.add(f"ÖSSZEGZÉS: elérhető IMAP-szerver: {found.host}:{found.port} — "
+                "küldd vissza ezt a fájlt annak, akitől a programot kaptad.")
+    else:
+        rep.problem("Nem találtam elérhető, érvényes tanúsítványú IMAP-szervert.")
+        rep.add("ÖSSZEGZÉS: probléma — kérlek, küldd vissza ezt a fájlt annak, akitől a programot kaptad.")
+    out_dir = Path(args.output).expanduser() if args.output else _desktop()
+    path = save_report(rep, out_dir)
+    if path:
+        print(f"\nA jelentés ide mentve: {path}")
+    return EXIT_OK
+
+
 def _run_diagnose(args, tty: bool) -> int:
+    if args.email:
+        return _run_imap_diagnose(args)
     from .diagnose import run_diagnose
     olm_path = args.olm
     cands = None

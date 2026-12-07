@@ -31,7 +31,7 @@ class GuidedWindowsTests(unittest.TestCase):
     def run_flow(self, answers, connect=None, extract=None):
         td = tempfile.mkdtemp()
         lines = []
-        script = Script(answers)
+        script = Script(["2"] + list(answers))  # menü: 2 = klasszikus Outlook
         ns = build_fake_ns(with_shared_store=True)
         patches = [mock.patch("cimkinyero.diagnose.windows_outlook_environment", return_value=NO_ENV),
                    mock.patch.object(oc, "connect_app",
@@ -41,7 +41,7 @@ class GuidedWindowsTests(unittest.TestCase):
         for p in patches:
             p.start()
         try:
-            code = g.Guided(Path(td), platform="win32", ask=script, out=lines.append).run()
+            code = g.Guided(Path(td), platform="win32", ask=script, out=lines.append).run()  # 1. válasz: menü
         finally:
             for p in patches:
                 p.stop()
@@ -108,7 +108,7 @@ class GuidedOlmTests(unittest.TestCase):
             lines = []
             script = Script(["/nincs/ilyen.olm", str(olm_path), "3", "1", "i", f"'{olm_path}'", "2", "n"])
             with mock.patch("cimkinyero.cli._find_olm_candidates", return_value=[]):
-                code = g.Guided(out, platform="darwin", ask=script, out=lines.append).run()
+                code = g.Guided(out, platform="darwin", ask=script, out=lines.append).run_olm()
             text = "\n".join(lines)
             self.assertEqual(code, 0, text)
             self.assertIn("Ezt a fájlt nem találom", text)
@@ -125,7 +125,7 @@ class GuidedOlmTests(unittest.TestCase):
             lines = []
             with mock.patch("cimkinyero.cli._find_olm_candidates", return_value=[]):
                 code = g.Guided(Path(td), platform="darwin", ask=Script([str(bad), "n"]),
-                                out=lines.append).run()
+                                out=lines.append).run_olm()
             self.assertEqual(code, g.EXIT_NOTHING_FOUND)
             self.assertIn("Ez a fájl nem használható", "\n".join(lines))
             self.assertEqual(len(list(Path(td).glob("diagnosztika_*.txt"))), 1)

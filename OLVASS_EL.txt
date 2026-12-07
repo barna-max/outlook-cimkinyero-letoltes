@@ -1,0 +1,51 @@
+OUTLOOK-CÍMKINYERŐ — RÖVID ÚTMUTATÓ (Mac)
+=========================================
+
+A program egy email-fiók leveleiből kigyűjti az email-címeket egy Excel-táblázatba.
+Csak a levelek fejlécét olvassa (feladó, címzett, másolat, dátum). A levelek szövegét,
+tárgyát és csatolmányait nem tölti le, a postafiókban semmit nem módosít, és a jelszót
+nem menti el.
+
+1. LETÖLTÉS
+   Ezt a mappát már kicsomagoltad. Benne van az "outlook-cimkinyero" program.
+
+2. ELSŐ INDÍTÁS
+   Kattints duplán az "outlook-cimkinyero" programra. A Mac figyelmeztet, hogy nem tudja
+   ellenőrizni (a program nincs fizetős Apple-tanúsítvánnyal aláírva, nem vírus).
+   Zárd be az ablakot a "Kész" gombbal (a Kukába helyező gombot NE válaszd).
+
+3. ENGEDÉLYEZÉS
+   Alma menü -> Rendszerbeállítások -> bal oldalt "Adatvédelem és biztonság" ->
+   görgess le a "Biztonság" részhez -> kattints a "Megnyitás mindenképp" gombra ->
+   add meg a Mac bejelentkezési jelszavát -> OK.
+   (A gomb az indítási kísérlet után kb. egy óráig látható. Ha nincs ott, ismételd a 2. lépést.
+   A régi "jobb klikk -> Megnyitás" trükk az újabb macOS-en már nem működik.)
+
+4. INDÍTÁS
+   Kattints újra duplán a programra. Ha még egyszer rákérdez: "Megnyitás mindenképp".
+   Megnyílik egy Terminál-ablak.
+
+5. EMAIL-CÍM
+   Írd be a fiók email-címét (pl. valaki@example.hu), majd Enter.
+
+6. AUTOMATIKUS ELLENŐRZÉS
+   A program megkeresi a levelezőszervert, és ellenőrzi a titkosított kapcsolatot
+   (jelszó nélkül). Ha nem találja, megkérdezi a bejövő (IMAP) szerver nevét; ha nem
+   tudod, nyomj Entert. Ilyenkor egy diagnosztika_....txt fájl kerül az Asztalra:
+   ezt küldd vissza annak, akitől a programot kaptad.
+
+7. JELSZÓ
+   Írd be az email-fiók jelszavát, majd Enter. Gépelés közben semmi nem látszik, ez így
+   rendben van. Legfeljebb 3-szor próbálhatod.
+
+8. KÉSZ FÁJL AZ ASZTALON
+   A végén a program kiírja, hány címet talált. A táblázat az Asztalon van:
+   email-cimek_<cím>_<dátum>.xlsx (és ugyanez .csv-ben). Nyisd meg Excellel vagy Numbersszel.
+
+9. "Kérsz még egy fiókot? (i/n)" -> i = újabb fiók, n = vége. Utána Enter, és zárd be az ablakot.
+
+Ha bármi hiba történik, a program egy .txt fájlt ment az Asztalra (jelszó és személyes adat
+nélkül). Ezt küldd vissza annak, akitől a programot kaptad.
+
+A kinyert lista marketingkampányhoz csak érvényes jogalappal (pl. a címzettek hozzájárulásával)
+használható.
